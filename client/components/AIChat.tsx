@@ -7,7 +7,7 @@ import React, {
 } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Table,
@@ -376,7 +376,10 @@ export default function AIChat({
     async (fullText: string) => {
       setIsTyping(true);
       const id = `ai-${Date.now()}`;
-      setStoreMessages((prev) => [...prev, { id, role: "ai", text: "" }], userId);
+      setStoreMessages(
+        (prev) => [...prev, { id, role: "ai", text: "" }],
+        userId,
+      );
 
       await new Promise<void>((resolve) => {
         let i = 0;
@@ -416,11 +419,7 @@ export default function AIChat({
       };
       const aiId = `ai-${Date.now()}`;
       setStoreMessages(
-        (prev) => [
-          ...prev,
-          userMsg,
-          { id: aiId, role: "ai", text: "" },
-        ],
+        (prev) => [...prev, userMsg, { id: aiId, role: "ai", text: "" }],
         userId,
       );
       setInput("");
@@ -459,7 +458,8 @@ export default function AIChat({
                 if (done) break;
                 acc += decoder.decode(value, { stream: true });
                 setStoreMessages(
-                  (prev) => prev.map((m) => (m.id === aiId ? { ...m, text: acc } : m)),
+                  (prev) =>
+                    prev.map((m) => (m.id === aiId ? { ...m, text: acc } : m)),
                   userId,
                 );
                 scrollToBottom(true);
@@ -524,10 +524,36 @@ export default function AIChat({
     [input, isSending, isTyping, scrollToBottom, accessToken],
   );
 
-  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter") {
-      e.preventDefault();
-      handleSend();
+      // Ctrl+Enter or Cmd+Enter: insert new line
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const target = e.currentTarget;
+        const start = target.selectionStart ?? 0;
+        const end = target.selectionEnd ?? 0;
+        const newValue =
+          input.substring(0, start) + "\n" + input.substring(end);
+        setInput(newValue);
+        setTimeout(() => {
+          target.selectionStart = target.selectionEnd = start + 1;
+        }, 0);
+      } else if (!e.shiftKey) {
+        // Regular Enter: send message
+        e.preventDefault();
+        handleSend();
+      }
+      // Shift+Enter: insert new line (default textarea behavior)
+    }
+  };
+
+  // Auto-expand textarea height as user types
+  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInput(e.target.value);
+    if (inputRef.current) {
+      inputRef.current.style.height = "auto";
+      inputRef.current.style.height =
+        Math.min(inputRef.current.scrollHeight, 200) + "px";
     }
   };
 
@@ -556,13 +582,56 @@ export default function AIChat({
     if (shouldLock) {
       const body = document.body;
       const html = document.documentElement;
-      const prevBody = body.style.overflow;
-      const prevHtml = html.style.overflow;
+
+      // Store previous styles
+      const prevBodyOverflow = body.style.overflow;
+      const prevHtmlOverflow = html.style.overflow;
+      const prevBodyPosition = body.style.position;
+      const prevBodyWidth = body.style.width;
+      const prevBodyHeight = body.style.height;
+      const prevBodyTop = body.style.top;
+
+      // Get current scroll position
+      const scrollY = window.scrollY;
+
+      // Lock scrolling on body/html
       body.style.overflow = "hidden";
       html.style.overflow = "hidden";
+      body.style.position = "fixed";
+      body.style.top = `-${scrollY}px`;
+      body.style.width = "100%";
+
+      // Prevent scroll events that bubble up from outside the message list
+      const handleWheel = (e: WheelEvent) => {
+        if (listRef.current && !listRef.current.contains(e.target as Node)) {
+          e.preventDefault();
+        }
+      };
+
+      const handleTouchMove = (e: TouchEvent) => {
+        if (listRef.current && !listRef.current.contains(e.target as Node)) {
+          e.preventDefault();
+        }
+      };
+
+      document.addEventListener("wheel", handleWheel, { passive: false });
+      document.addEventListener("touchmove", handleTouchMove, {
+        passive: false,
+      });
+
       return () => {
-        body.style.overflow = prevBody;
-        html.style.overflow = prevHtml;
+        body.style.overflow = prevBodyOverflow;
+        html.style.overflow = prevHtmlOverflow;
+        body.style.position = prevBodyPosition;
+        body.style.width = prevBodyWidth;
+        body.style.height = prevBodyHeight;
+        body.style.top = prevBodyTop;
+
+        document.removeEventListener("wheel", handleWheel);
+        document.removeEventListener("touchmove", handleTouchMove);
+
+        // Restore scroll position
+        window.scrollTo(0, scrollY);
       };
     }
   }, [isOpen, isFullScreen, page]);
@@ -582,15 +651,13 @@ export default function AIChat({
       {isOpen && (
         <div
           className={cn(
-            page && isFullScreen
-              ? "fixed inset-0 z-50 p-0 bg-background overscroll-none touch-none"
-              : page
-                ? "relative z-auto"
-                : isFullScreen
-                  ? "fixed inset-0 z-50 p-0 bg-background overscroll-none touch-none"
-                  : variant === "floating"
-                    ? "fixed right-4 lg:right-6 bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] lg:bottom-6 z-50"
-                    : "relative z-auto mt-6",
+            page
+              ? "fixed inset-0 z-50 p-0 bg-background"
+              : isFullScreen
+                ? "fixed inset-0 z-50 p-0 bg-background"
+                : variant === "floating"
+                  ? "fixed right-4 lg:right-6 bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] lg:bottom-6 z-50"
+                  : "relative z-auto mt-6",
           )}
         >
           <Card
@@ -674,8 +741,10 @@ export default function AIChat({
                 <div
                   ref={listRef}
                   className="flex-1 overflow-y-auto overscroll-contain pt-[76px] px-[11px] pb-0 space-y-3 bg-gradient-to-b from-white to-gray-50 dark:from-gray-900 dark:to-gray-950"
-                  onWheel={(e) => e.stopPropagation()}
-                  onTouchMove={(e) => e.stopPropagation()}
+                  style={{
+                    WebkitOverflowScrolling: "touch",
+                    overscrollBehavior: "contain",
+                  }}
                 >
                   {messages.map((m) => (
                     <div
@@ -741,7 +810,7 @@ export default function AIChat({
 
                 <div
                   className={cn(
-                    "border-t bg-background p-3",
+                    "border-t bg-background py-5 px-3",
                     containerFixed ? "sticky bottom-0" : "",
                   )}
                   style={
@@ -757,14 +826,15 @@ export default function AIChat({
                       handleSend();
                     }}
                   >
-                    <Input
+                    <Textarea
                       ref={inputRef}
                       value={input}
-                      onChange={(e) => setInput(e.target.value)}
+                      onChange={handleInputChange}
                       onKeyDown={onKeyDown}
                       placeholder="Type your message…"
-                      className="min-h-[48px] sm:min-h-[52px] rounded-xl px-4 shadow-sm"
+                      className="min-h-[48px] max-h-[200px] rounded-xl py-3 px-4 shadow-sm resize-none border-2 border-primary bg-white dark:bg-gray-900"
                       disabled={isSending || isTyping}
+                      rows={1}
                     />
                     <Button
                       type="submit"
